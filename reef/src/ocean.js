@@ -11,11 +11,13 @@ export const U = {
   uFogDensity: { value: 0.024 },
   uCaustic: { value: 1.0 },
   uNight: { value: 0 },
+  uDepth: { value: 0 }, uTorch: { value: 0 }, uTorchDir: { value: new THREE.Vector3(0, 0, -1) },
 };
 
 export const GLSL_OCEAN = /* glsl */`
 uniform float uTime; uniform vec3 uSunDir; uniform vec3 uFogDeep; uniform vec3 uFogShallow; uniform vec3 uFogSun;
-uniform float uFogDensity; uniform float uCaustic; uniform float uNight;
+uniform float uFogDensity; uniform float uCaustic; uniform float uNight; uniform float uDepth; uniform float uTorch; uniform vec3 uTorchDir;
+float torchK(vec3 wp) { vec3 d = wp - cameraPosition; float l = length(d); return uTorch * smoothstep(0.84, 0.97, dot(d / max(l, 1e-3), uTorchDir)) * exp(-l * 0.085); }
 float hash31(vec3 p) { p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3)); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float vnoise(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(mix(hash31(i), hash31(i + vec3(1, 0, 0)), f.x), mix(hash31(i + vec3(0, 1, 0)), hash31(i + vec3(1, 1, 0)), f.x), f.y),
@@ -35,7 +37,7 @@ vec3 oceanFogColor(vec3 vd) {
   vec3 fc = mix(uFogDeep, uFogShallow, up * up);
   float s = max(dot(vd, uSunDir), 0.0);
   fc += uFogSun * (pow(s, 14.0) * 0.55 + pow(s, 3.0) * 0.07) * (1.0 - 0.85 * uNight);
-  return fc;
+  return fc * mix(1.0, 0.4, uDepth);
 }
 vec3 oceanFog(vec3 col, vec3 wp) {
   vec3 vd = wp - cameraPosition; float dist = length(vd); vd /= max(dist, 1e-4);
@@ -70,7 +72,10 @@ ${basic ? 'vON = vec3(0.0, 1.0, 0.0);' : 'vON = inverseTransformDirection(transf
   float ca = caustic(vOW.xz, uTime) * exp(-dCam * 0.03);
   float depthF = clamp(-vOW.y / 30.0, 0.0, 1.0);
   diffuseColor.rgb *= 1.0 + ${ck.toFixed(2)} * uCaustic * ca * (0.2 + 0.8 * upN) * (1.0 - 0.6 * depthF) * (1.0 - 0.85 * uNight);
-  diffuseColor.rgb *= mix(vec3(1.0), vec3(0.62, 0.84, 0.96), depthF * ${ab.toFixed(2)}); }
+  diffuseColor.rgb *= mix(vec3(1.0), vec3(0.62, 0.84, 0.96), depthF * ${ab.toFixed(2)});
+  // deeper than about eleven metres the sea eats red first; a torch beam gives the colour back
+  float tk = torchK(vOW); float dk = clamp((-vOW.y - 11.0) / 19.0, 0.0, 1.0) * (1.0 - uNight);
+  diffuseColor.rgb *= mix(mix(vec3(1.0), vec3(0.2, 0.6, 0.95), dk), vec3(1.0), tk); diffuseColor.rgb *= 1.0 + 2.4 * tk * (0.35 + uNight + dk); }
 ${gr ? `float oGrain = vnoise(vOW * 4.0) * 0.5 + vnoise(vOW * 11.0) * 0.35 + vnoise(vOW * 29.0) * 0.15; float oGk = exp(-length(vOW - cameraPosition) * 0.08); diffuseColor.rgb *= 1.0 - ${gr.toFixed(2)} * oGk + ${(2 * gr).toFixed(2)} * oGk * oGrain;` : ''}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 ${bp ? `normal = normalize(normal + vec3(dFdx(oGrain), dFdy(oGrain), 0.0) * ${bp.toFixed(2)} * oGk);` : ''}`)

@@ -43,6 +43,8 @@ const fish = buildFish(scene, reef.spots, isMobile);
 const more = buildMoreFish(scene, reef.spots, isMobile);
 let night = false;
 const pickables = reef.pick.concat(fish.pick, more.pick);
+let deep = null;
+import('./deep.js').then((m) => { deep = m.buildDeep(scene, reef.spots, rocks, more, isMobile); pickables.push(...deep.pick); window.__reef.deep = deep; }).catch((e) => console.warn('deep not loaded', e));
 let fauna = null, smalls = null;
 import('./fauna.js').then(async (m) => {
   fauna = m.buildFauna(scene, reef.spots, isMobile); pickables.push(...fauna.pick); window.__reef.fauna = fauna;
@@ -107,7 +109,8 @@ function hintRing(time, dt) {
     ring.visible = true; ring.position.copy(pk.p); ring.quaternion.copy(camera.quaternion); const pulse = 0.5 + 0.5 * Math.sin(time * 4); ring.scale.setScalar(Math.max(0.18, pk.r * 1.5) * (1 + 0.12 * pulse)); ring.material.opacity = 0.55 * Math.sin(Math.PI * Math.min(1, Math.max(0, k))) * (0.6 + 0.4 * pulse); }
 }
 
-let last = performance.now(), breathT = 4;
+let last = performance.now(), breathT = 4, depthT = 0;
+const whisper = (msg) => { const h = $('hint'); h.classList.add('top'); h.textContent = msg; h.style.opacity = 0.7; setTimeout(() => { h.style.opacity = 0; }, 8000); };
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - last) / 1000); last = now; step(dt);
@@ -118,13 +121,17 @@ function step(dt) {
   else { dayT += dt; if (dayT > DAY[dayNight.phase]) setPhase(dayNight.phase + 1); }
   dayNight.update(dt); night = dayNight.night;
   controls.update(dt);
-  const above = topside.update(time, camera); snow.visible = !above; post.state.mul = above ? 0 : 1;
+  const above = topside.update(time, camera); snow.visible = !above; post.state.mul = above ? 0 : 1 - 0.8 * U.uDepth.value;
   snow.material.uniforms.uSpark.value += (Math.min(1, controls.st.speed / 4) - snow.material.uniforms.uSpark.value) * (1 - Math.exp(-dt * 2));
   reef.update(time, dt, camera);
   const wdt = paused ? 0 : dt; // while you hold a creature the world waits, but tap reactions still play
-  fish.update(wdt, camera, night); more.update(wdt, camera, night);
+  fish.update(wdt, camera, night); more.update(wdt, camera, night); if (deep) deep.update(wdt, camera, night, time, whisper);
   if (fauna && !paused) fauna.update(dt, camera, time, night);
-  if (smalls) smalls.update(wdt, camera, time);
+  if (smalls) smalls.update(wdt, camera, time, night);
+  // depth: the light fades and reddens out; below about seventeen metres, in the wreck, or at night, the torch comes on
+  const cy = camera.position.y, dk = Math.min(1, Math.max(0, (-cy - 12) / 20)); U.uDepth.value += (dk - U.uDepth.value) * (1 - Math.exp(-dt * 2));
+  const wantTorch = !above && intro.phase === 'done' && (cy < -17 || night || (deep && camera.position.distanceTo(deep.wreck) < 10)) ? 1 : 0; U.uTorch.value += (wantTorch - U.uTorch.value) * (1 - Math.exp(-dt * 3)); camera.getWorldDirection(U.uTorchDir.value);
+  if (!above && (depthT -= dt) < 0) { depthT = 0.4; $('title').textContent = intro.phase === 'done' ? `Reef · ${Math.round(-cy)} m` : 'Reef'; }
   learn.update(dt); hintRing(time, dt);
   // the diver breathes: a slow inhale, then bubbles past the mask
   if (intro.phase === 'done' && !paused) { breathT -= dt; if (breathT < 0) { breathT = 6.5; audio.breathe(); setTimeout(() => { camera.getWorldDirection(_fw); bubbles.emit(_p.copy(camera.position).addScaledVector(_fw, 0.35).add(new THREE.Vector3(0, -0.28, 0)), 16, 0.12, 0.8); }, 1900); } }

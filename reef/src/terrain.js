@@ -10,7 +10,7 @@ export function terrainY(x, z) {
   y += (fbm2(x * 0.02 + 7.3, z * 0.02 + 2.1) - 0.5) * 5.0;
   y += 0.16 * Math.sin(x * 0.9 + 2.0 * fbm2(x * 0.06, z * 0.06));
   y += smoothstep(-20, -90, z) * 5.0;
-  y -= smoothstep(45, 110, z) * 24.0;
+  y -= smoothstep(46, 60, z) * 19.0 + smoothstep(60, 130, z) * 5.0; // the wall, then the deep sand
   return y;
 }
 

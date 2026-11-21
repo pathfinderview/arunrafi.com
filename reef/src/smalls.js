@@ -172,6 +172,23 @@ export function buildSmalls(scene, env, pickables, isMobile) {
     for (let i = 0; i < 3; i++) { const m = new THREE.Mesh(geo, sway); const off = new THREE.Vector3(rr(-0.18, 0.18), rr(-0.02, 0.14), rr(-0.18, 0.18)); m.position.copy(at).add(off); m.rotation.set(rr(-0.5, 0.5), rnd() * 6, rr(-0.5, 0.5)); m.scale.setScalar(1.5); scene.add(m); add('cleanerShrimp', m.position, 0.08);
       acts.push((dt, cam, t) => { m.position.copy(at).add(off); m.position.y += 0.01 * Math.sin(t * 2 + i); }); } }
 
+  // ---- blennies peeking from old worm holes: duck in when you come close
+  { const head = M([ball(0.012, 0, 0.012, 0, '#f08a2a', 1.2, 1, 1), ball(0.004, 0.008, 0.02, 0.007, '#111'), ball(0.004, 0.008, 0.02, -0.007, '#111'), rod(0.001, 0.0005, 0.008, [0.006, 0.024, 0.006], [0.3, 1, 0.4], '#ffd9a0'), rod(0.001, 0.0005, 0.008, [0.006, 0.024, -0.006], [0.3, 1, -0.4], '#ffd9a0'), ball(0.01, -0.012, 0.004, 0, '#e07a22', 1.6, 0.9, 0.9)]); registerThumb('blenny', head);
+    for (const sp of env.rockSpots(env.big.slice(0, 10), isMobile ? 5 : 9, 0.3, 1, 1.0)) { const hole = new THREE.Mesh(new THREE.CircleGeometry(0.016, 10), new THREE.MeshBasicMaterial({ color: '#0a0806' })); hole.position.copy(sp.p).addScaledVector(sp.n, 0.004); hole.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), sp.n); scene.add(hole);
+      const m = new THREE.Mesh(head, mat); m.quaternion.copy(qUp(sp.n, 0.2)); m.scale.setScalar(1.3); scene.add(m); const pk = add('blenny', sp.p.clone().addScaledVector(sp.n, 0.02), 0.07); let out = 1; const ph = rnd() * 6;
+      acts.push((dt, cam, t) => { if (dt) { const want = cam.position.distanceTo(sp.p) < 0.75 ? 0 : 0.6 + 0.4 * Math.sin(t * 0.7 + ph); out += (want - out) * (1 - Math.exp(-dt * (want < out ? 14 : 2))); } m.position.copy(sp.p).addScaledVector(sp.n, -0.03 + 0.036 * out); }); } }
+  // ---- porcelain crabs tucked under the anemones, sweeping the water with feathery fans
+  { const g = M([ball(0.014, 0, 0.008, 0, (v) => (Math.sin(v.x * 700) * Math.sin(v.z * 700) > 0.3 ? '#c8402a' : '#f6f1e6'), 1.1, 0.5, 1.2), ball(0.012, 0.016, 0.007, 0.016, '#f6f1e6', 1.7, 0.45, 1), ball(0.012, 0.016, 0.007, -0.016, '#f6f1e6', 1.7, 0.45, 1), rod(0.0015, 0.004, 0.02, [0.012, 0.012, 0.005], [1, 0.9, 0.5], '#e9a08a', 1, 4), rod(0.0015, 0.004, 0.02, [0.012, 0.012, -0.005], [1, 0.9, -0.5], '#e9a08a', 1, 4)]); registerThumb('porcelainCrab', g);
+    for (const a of env.anemones) for (let k = 0; k < 2; k++) { const an = rnd() * TAU, m = new THREE.Mesh(g, sway); m.position.set(a.x + Math.cos(an) * 0.4, a.y - 0.12, a.z + Math.sin(an) * 0.4); m.rotation.y = -an; m.scale.setScalar(1.5); scene.add(m); add('porcelainCrab', m.position, 0.07); } }
+  // ---- flatworms: living ribbons that ripple over the rock
+  { const mk = (c1, c2, rim) => { const f = new THREE.SphereGeometry(1, 18, 6); f.scale(0.03, 0.0025, 0.018); return P(f, (v) => { const e = Math.hypot(v.x / 0.03, v.z / 0.018); return e > 0.86 ? rim : Math.sin(v.x * 600) > 0.5 ? c2 : c1; }, (v) => Math.pow(Math.hypot(v.x / 0.03, v.z / 0.018), 2)); };
+    const geos = [mk('#141414', '#f6f6f6', '#ff7a1e'), mk('#3a1a6a', '#f5d21e', '#f5d21e'), mk('#f6f6f6', '#141414', '#2aa0e8')]; registerThumb('flatworm', geos[0]); const fm = coralMat({ absorb: 0.12, sway: 0.006, side: THREE.DoubleSide });
+    env.rockSpots(env.big, isMobile ? 6 : 12, 0.4, 1, 0.8).forEach((sp, i) => { const m = new THREE.Mesh(geos[i % 3], fm); m.position.copy(sp.p).addScaledVector(sp.n, 0.006); m.quaternion.copy(qUp(sp.n, 0.1)); m.scale.setScalar(rr(1.2, 1.8)); scene.add(m); add('flatworm', m.position, 0.07); }); }
+  // ---- the Spanish dancer: a giant red sea slug that swims only at night
+  { const f = new THREE.SphereGeometry(1, 26, 8); f.scale(0.17, 0.02, 0.11); const g = P(f, (v) => { const e = Math.hypot(v.x / 0.17, v.z / 0.11); return e > 0.82 ? '#ffe9e2' : Math.sin(v.x * 90) * Math.sin(v.z * 90) > 0.6 ? '#ff9a8a' : '#d81e2a'; }, (v) => Math.pow(Math.hypot(v.x / 0.17, v.z / 0.11), 2)); registerThumb('spanishDancer', g);
+    const m = new THREE.Mesh(g, coralMat({ absorb: 0.05, sway: 0.03, side: THREE.DoubleSide })); scene.add(m); const pk = add('spanishDancer', new THREE.Vector3(0, 60, 0), 0.25); let vis = 0;
+    acts.push((dt, cam, t, night) => { vis += ((night ? 1 : 0) - vis) * 0.02; m.visible = vis > 0.05; const x = -4 + Math.sin(t * 0.07) * 9, z = 2 + Math.cos(t * 0.05) * 12, y = terrainY(x, z) + 1.6 + 0.6 * Math.sin(t * 0.4); m.position.set(x, y, z); m.rotation.set(Math.sin(t * 1.8) * 0.3, t * 0.2, Math.sin(t * 2.3) * 0.25); m.scale.setScalar(Math.max(0.01, vis)); if (m.visible) pk.p.copy(m.position); else pk.p.set(0, 60, 0); }); }
+
   const onTap = (key, pk) => { if (key === 'mantisShrimp' && pk) { pk.punch = performance.now(); setTimeout(audio.snap, 60); } };
-  return { pick, onTap, update: (dt, cam, t) => { for (const a of acts) a(dt, cam, t); } };
+  return { pick, onTap, update: (dt, cam, t, night) => { for (const a of acts) a(dt, cam, t, night); } };
 }

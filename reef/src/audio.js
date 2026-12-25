@@ -4,6 +4,9 @@ let AC, out, duckG, lim, rushG, rushF, washG, crackG, rumG, padG, nightK = 0, ab
 const VOL = 0.8;
 const rnd = Math.random, rr = (a, b) => a + (b - a) * rnd();
 export const isReady = () => !!AC;
+export const state = () => (AC ? AC.state : 'none');
+// iOS can leave the context "interrupted" after a call or an app switch; any later touch brings it back
+export const wake = () => { if (AC && AC.state !== 'running' && !document.hidden) { const p = AC.resume(); if (p && p.catch) p.catch(() => 0); } };
 
 export function unlock() {
   if (!AC) {
@@ -80,7 +83,21 @@ function burst(dur, f0, f1, gain, type = 'lowpass', q = 0.7, attack = 0.01) {
 const blips = (count, f0, f1, vol, gap) => { if (!AC) return; const ac = AC; let t = ac.currentTime; for (let k = 0; k < count; k++) { const g = new GainNode(ac, { gain: 0 }); g.connect(out); const f = rr(f0, f1), o = new OscillatorNode(ac, { frequency: f }); o.connect(g); o.frequency.exponentialRampToValueAtTime(f * rr(1.5, 2.4), t + 0.09); g.gain.linearRampToValueAtTime(vol * rr(0.4, 1), t + 0.008); g.gain.setTargetAtTime(0, t + 0.01, 0.03); o.start(t); o.stop(t + 0.25); t += rr(gap * 0.3, gap); } };
 export function splash() { burst(1.4, 4500, 220, 0.75); setTimeout(() => blips(26, 180, 900, 0.07, 0.06), 150); }
 export function breathe() { burst(1.5, 700, 1100, 0.045, 'bandpass', 1.6, 0.6); setTimeout(() => { blips(16, 140, 520, 0.05, 0.07); burst(1.2, 500, 180, 0.06); }, 1900); }
-export function chime() { if (!AC) return; const ac = AC, t = ac.currentTime; [1174.7, 1760, 2349.3].forEach((f, i) => { const g = new GainNode(ac, { gain: 0 }); g.connect(out); const o = new OscillatorNode(ac, { type: 'sine', frequency: f }); o.connect(g); const t0 = t + i * 0.09; g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(0.06, t0 + 0.01); g.gain.setTargetAtTime(0, t0 + 0.02, 0.35); o.start(t0); o.stop(t0 + 2); }); }
+// discovery: three soft bells that climb a pentatonic ladder as the collection grows, so no two in a row sound alike;
+// every tenth find (and the last) gets a fuller, longer chord
+const PENTA = [0, 2, 4, 7, 9];
+export function chime(n = 0, big = false) {
+  if (!AC) return; const ac = AC, t = ac.currentTime, deg = (n * 2) % 5, oct = Math.floor(((n * 2) % 10) / 5), root = 587.33 * Math.pow(2, (PENTA[deg] + 12 * oct) / 12);
+  const notes = big ? [1, 1.25, 1.5, 2, 2.5, 3] : [1, 1.5, 2];
+  notes.forEach((m, i) => { const f = root * m, g = new GainNode(ac, { gain: 0 }); g.connect(out); const o = new OscillatorNode(ac, { type: 'sine', frequency: f }), o2 = new OscillatorNode(ac, { type: 'sine', frequency: f * 2.01 }), g2 = new GainNode(ac, { gain: 0.25 }); o.connect(g); o2.connect(g2).connect(g);
+    const t0 = t + i * (big ? 0.075 : 0.09), peak = (big ? 0.05 : 0.06) * Math.min(1, 900 / f + 0.35); g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(peak, t0 + 0.012); g.gain.setTargetAtTime(0, t0 + 0.02, big ? 0.6 : 0.35); o.start(t0); o2.start(t0); o.stop(t0 + (big ? 3.5 : 2)); o2.stop(t0 + (big ? 3.5 : 2)); });
+}
+// small water sounds for touches that find nothing, for letting a creature go, and for prodding the one you hold
+const drop = (f0, f1, dur, vol) => { if (!AC) return; const ac = AC, t = ac.currentTime, g = new GainNode(ac, { gain: 0 }); g.connect(out); const o = new OscillatorNode(ac, { type: 'sine', frequency: f0 }); o.connect(g); o.frequency.exponentialRampToValueAtTime(f1, t + dur); g.gain.linearRampToValueAtTime(vol, t + 0.008); g.gain.setTargetAtTime(0, t + 0.012, dur / 3); o.start(t); o.stop(t + dur * 3); };
+export function bloop() { const f = rr(360, 520); drop(f, f * 1.7, 0.09, 0.045); }
+export function tick() { const f = rr(700, 900); drop(f, f * 1.25, 0.05, 0.04); }
+export function letGo() { drop(990, 660, 0.16, 0.05); setTimeout(() => drop(660, 440, 0.2, 0.035), 90); }
+export function swish() { burst(0.35, 900, 300, 0.05, 'bandpass', 0.8, 0.06); }
 export function setMuted(v) { muted = v; if (AC) out.gain.setTargetAtTime(muted ? 0 : VOL, AC.currentTime, 0.1); }
 export function toggleMute() { muted = !muted; if (AC) out.gain.setTargetAtTime(muted ? 0 : VOL, AC.currentTime, 0.1); return muted; }
 const duck = (on) => { if (AC) duckG.gain.setTargetAtTime(on ? 0.3 : 1, AC.currentTime, 0.4); };

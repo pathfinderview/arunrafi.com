@@ -81,5 +81,8 @@ export function buildMoreFish(scene, env, isMobile) {
   add('whaleShark', { x: 0, y: -9, z: 74, r: 46, ry: 3 }, 1);
   add('needlefish', { x: 0, y: -0.95, z: 12, r: 26, ry: 0.12 }, N(16));
   const onTap = (key, pk) => { if (key === 'pufferfish' && pk && pk.fish) { pk.fish.puff0 = performance.now(); pk.fish.puffT = pk.fish.puff0 + 5000; } };
-  return { schools, pick, onTap, update: (dt, cam, night) => { for (const s of schools) s.update(dt, cam, night); } };
+  // the puffer does not wait to be touched: swim up close and it blows itself into a ball
+  const puffers = schools.filter((s) => s.key === 'pufferfish');
+  const nearPuff = (cam) => { const now = performance.now(); for (const s of puffers) for (const f of s.fish) if (!f.puffT && f.p.distanceToSquared(cam.position) < 1.7 * 1.7 && now > (f.puffRest || 0)) { f.puff0 = now; f.puffT = now + 4200; f.puffRest = now + 9000; } };
+  return { schools, pick, onTap, update: (dt, cam, night) => { for (const s of schools) s.update(dt, cam, night); nearPuff(cam); } };
 }

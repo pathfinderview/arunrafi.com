@@ -114,15 +114,15 @@ export function buildDeep(scene, env, rocks, more, isMobile) {
   const whale = more.schools.find((s) => s.key === 'whaleShark');
   const visitors = [{ s: tiger, back: { ...tiger.home }, msg: 'Something big is coming in from the blue' }, { s: tuna, back: null, msg: '' }];
   if (whale) visitors.push({ s: whale, back: { ...whale.home }, msg: 'A very large shadow is passing overhead' });
-  let nextV = 70, cur = null, curT = 0; const _f = new THREE.Vector3();
+  let nextV = 22, cur = null, curT = 0, firstV = true; const _f = new THREE.Vector3();
   function update(dt, cam, night, time, say) {
     for (const s of schools) s.update(dt, cam, night);
     if (!dt) return;
     ball.home.x = BALL.x + Math.sin(time * 0.03) * 14; ball.home.z = BALL.z + Math.cos(time * 0.024) * 8; ball.home.y = BALL.y + Math.sin(time * 0.05) * 2;
     if (cur !== visitors[1]) { tuna.home.x = ball.home.x; tuna.home.y = ball.home.y; tuna.home.z = ball.home.z; }
     nextV -= dt;
-    if (!cur && nextV < 0) { cur = visitors[(rnd() * visitors.length) | 0]; curT = 80; cam.getWorldDirection(_f); const h = cur.s.home; h.x = cam.position.x + _f.x * 16; h.z = cam.position.z + _f.z * 16; h.y = clamp(cam.position.y + 1, -30, -4); h.r = Math.min(h.r, 12); if (cur.msg && say) say(cur.msg); }
-    if (cur) { curT -= dt; if (curT < 0) { if (cur.back) Object.assign(cur.s.home, cur.back); cur = null; nextV = rr(90, 160); } }
+    if (!cur && nextV < 0) { cur = firstV && whale ? visitors[visitors.length - 1] : visitors[(rnd() * visitors.length) | 0]; firstV = false; curT = 70; cam.getWorldDirection(_f); const h = cur.s.home; h.x = cam.position.x + _f.x * 16; h.z = cam.position.z + _f.z * 16; h.y = clamp(cam.position.y + 1, -30, -4); h.r = Math.min(h.r, 12); if (cur.msg && say) say(cur.msg); }
+    if (cur) { curT -= dt; if (curT < 0) { if (cur.back) Object.assign(cur.s.home, cur.back); cur = null; nextV = rr(35, 70); } }
   }
   return { pick, schools, update, wreck: new THREE.Vector3(WP.x, W.position.y + 2, WP.z), wall };
 }

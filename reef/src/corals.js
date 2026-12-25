@@ -32,18 +32,18 @@ function orient(g, p, dir) { const q = new THREE.Quaternion().setFromUnitVectors
 const disp = (geo, fn) => { const p = geo.attributes.position; for (let i = 0; i < p.count; i++) { _v.fromBufferAttribute(p, i); fn(_v, i); p.setXYZ(i, _v.x, _v.y, _v.z); } geo.computeVertexNormals(); return geo; };
 
 // ---------------------------------------------------------------- staghorn (Acropora): dense thicket of branches
-export function staghorn(seed, tint = 0, blue = false, hue = null) {
+export function staghorn(seed, tint = 0, blue = false, hue = null, lod = false) { // lod: three-sided open tubes and no tip nubs, for thickets far from the swimmer
   srand(seed); const geos = [];
   const base = blue ? new THREE.Color().setHSL(0.64, 0.38, 0.5) : new THREE.Color().setHSL(0.09 + tint * 0.3, 0.55, 0.42);
   const tip = blue ? new THREE.Color().setHSL(0.6, 0.5, 0.9) : new THREE.Color().setHSL(0.58 + tint, 0.5, 0.84);
   if (hue !== null) { base.setHSL(hue, 0.78, 0.5); tip.setHSL(hue + 0.02, 0.65, 0.84); }
   function branch(p, dir, len, r, depth) {
-    const g = tube(r, r * 0.62, len, 5);
+    const g = lod ? new THREE.CylinderGeometry(r * 0.62 * 1.12, r * 1.12, len, 3, 1, true).translate(0, len / 2, 0) : tube(r, r * 0.62, len, 5);
     orient(g, p, dir); const dd = depth;
     colorize(g, (v, n, u, vv) => { const k = smoothstep(2.7, 3.7, dd + vv); return _c.copy(base).lerp(tip, k).offsetHSL(0, 0, (noise3(v.x * 30, v.y * 30, v.z * 30) - 0.5) * 0.1); });
     geos.push(g);
     const end = p.clone().addScaledVector(dir, len);
-    if (depth >= 2) { const nub = new THREE.SphereGeometry(r * 0.66, 4, 3); nub.translate(end.x, end.y, end.z); colorize(nub, () => _c.copy(tip)); geos.push(nub); }
+    if (depth >= 2 && !lod) { const nub = new THREE.SphereGeometry(r * 0.66, 4, 3); nub.translate(end.x, end.y, end.z); colorize(nub, () => _c.copy(tip)); geos.push(nub); }
     if (depth < 3) {
       const n = depth === 0 ? 3 : (rnd() < 0.7 ? 2 : 1);
       for (let i = 0; i < n; i++) {
@@ -105,11 +105,11 @@ export function fireCoral(seed) {
 }
 
 // ---------------------------------------------------------------- sea fan (gorgonian): branching lattice in a plane
-export function seaFan(seed, hue = 0.0) {
+export function seaFan(seed, hue = 0.0, lod = false) {
   srand(seed); const geos = []; const col = new THREE.Color().setHSL(hue, 0.7, 0.42);
   function br(p, ang, len, r, depth) {
     const dir = new THREE.Vector3(Math.sin(ang), Math.cos(ang), 0);
-    const g = tube(r, r * 0.8, len, 4); orient(g, p, dir); colorize(g, () => _c.copy(col)); geos.push(g);
+    const g = lod ? new THREE.CylinderGeometry(r * 0.8 * 1.15, r * 1.15, len, 3, 1, true).translate(0, len / 2, 0) : tube(r, r * 0.8, len, 4); orient(g, p, dir); colorize(g, () => _c.copy(col)); geos.push(g);
     const end = p.clone().addScaledVector(dir, len);
     if (depth < 6) { const k = depth < 2 ? 3 : 2; for (let i = 0; i < k; i++) br(end, ang + rr(-0.55, 0.55) + (i - (k - 1) / 2) * 0.5, len * rr(0.62, 0.8), r * 0.78, depth + 1); }
   }

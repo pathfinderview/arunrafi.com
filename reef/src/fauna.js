@@ -1,7 +1,7 @@
 // The non-fish animals: builders from animals.js, placed with behaviours, registered as pickables.
 import * as THREE from 'three';
 import * as A from './animals.js';
-import { swimMaterial } from './fish.js';
+import { swimMaterial, steer } from './fish.js';
 import { coralMat } from './reef.js';
 import { terrainY, rockPush } from './terrain.js';
 import { srand, rnd, rr, clamp, lerp } from './noise.js';
@@ -26,23 +26,25 @@ const safe = (fn, label) => { try { return fn(); } catch (e) { console.warn('fau
 // A swimmer that follows a loop of waypoints, with floor and rock avoidance and smooth banking.
 class Patrol {
   constructor(mesh, path, speed, o = {}) {
-    this.mesh = mesh; this.path = path; this.speed = speed; this.o = o; this.i = 0; this.p = path[0].clone(); this.v = new THREE.Vector3(1, 0, 0); this.f = new THREE.Vector3(1, 0, 0); this.bank = 0; this.roll = 0; this.rollT = 0; this.surfaceT = rr(20, 60); this.surf = 0; this.s = o.scale ?? 1;
+    this.mesh = mesh; this.path = path; this.speed = speed; this.o = o; this.i = 0; this.p = path[0].clone(); this.v = new THREE.Vector3(1, 0, 0); this.f = new THREE.Vector3(1, 0, 0); this.sp = speed * 0.6; this.turn = 0; this.bank = 0; this.ag = (o.turn ?? 0.8) * 1.15; if (path.length > 1) { this.f.subVectors(path[1], path[0]).setY(0).normalize(); if (this.f.lengthSq() < 0.5) this.f.set(1, 0, 0); } this.roll = 0; this.rollT = 0; this.surfaceT = rr(20, 60); this.surf = 0; this.s = o.scale ?? 1;
   }
   update(dt, cam, env) {
     const tgt = this.path[this.i]; _d.subVectors(tgt, this.p); const dist = _d.length();
-    if (dist < (this.o.reach ?? 2)) this.i = (this.i + 1) % this.path.length;
+    if (dist < Math.max(this.o.reach ?? 2, this.speed / this.ag * 1.3)) this.i = (this.i + 1) % this.path.length;
     _d.multiplyScalar(this.speed / Math.max(dist, 0.01));
     // breathe: turtles, dugong, krait, dolphins rise to the surface now and then
     if (this.o.breathes) { this.surfaceT -= dt; if (this.surfaceT < 0) { this.surf = 1; this.surfaceT = rr(40, 110); } if (this.surf) { _d.y += this.speed * 0.8; if (this.p.y > -0.9) this.surf = 0; } }
     if (this.o.flee) { _f.subVectors(this.p, cam.position); const d = _f.length(); if (d < this.o.flee) _d.addScaledVector(_f, (this.o.flee - d) * 2 / d); }
-    this.v.lerp(_d, 1 - Math.exp(-dt * (this.o.turn ?? 0.8)));
+    steer(this, _d, dt, this.ag, 1.4, 0.5);
     this.p.addScaledVector(this.v, dt);
-    const fl = terrainY(this.p.x, this.p.z) + (this.o.floor ?? 1.2); if (this.p.y < fl) { this.p.y = fl; if (this.v.y < 0) this.v.y *= -0.2; }
-    if (this.p.y > -0.5) { this.p.y = -0.5; if (this.v.y > 0) this.v.y = 0; }
-    for (const e of env.rocks) rockPush(e, this.p, this.o.margin ?? 1.0, this.v);
+    const fl = terrainY(this.p.x, this.p.z) + (this.o.floor ?? 1.2); if (this.p.y < fl) { this.p.y += (fl - this.p.y) * Math.min(1, dt * 5); if (this.f.y < 0.1) { this.f.y += dt * 1.5; this.f.normalize(); } }
+    if (this.p.y > -0.5) { this.p.y = -0.5; if (this.f.y > -0.05) { this.f.y -= dt * 1.5; this.f.normalize(); } }
+    { const x0 = this.p.x, y0 = this.p.y, z0 = this.p.z; let hit = false; for (const e of env.rocks) if (rockPush(e, this.p, this.o.margin ?? 1.0, this.v)) hit = true;
+      if (hit) { const dx = this.p.x - x0, dy = this.p.y - y0, dz = this.p.z - z0, d = Math.hypot(dx, dy, dz), k = Math.min(1, dt * 5, (0.03 + 1.2 * dt) / Math.max(d, 1e-6)); this.p.set(x0 + dx * k, y0 + dy * k, z0 + dz * k);
+        if (d > 1e-5) { _r.set(dx / d, dy / d, dz / d); this.f.addScaledVector(_r, Math.min(1, dt * 3)).normalize(); } } }
     // barrel roll for the manta
     if (this.o.rolls) { this.rollT -= dt; if (this.rollT < 0 && this.roll === 0) { this.roll = 0.001; this.rollT = rr(25, 60); } if (this.roll > 0) { this.roll += dt * 1.4; if (this.roll >= TAU) this.roll = 0; } }
-    if (this.v.lengthSq() > 1e-4) { _f.copy(this.v).normalize(); const turn = _f.clone().cross(this.f).y; this.bank += (clamp(-turn * (this.o.bankK ?? 4), -0.7, 0.7) - this.bank) * (1 - Math.exp(-dt * 2)); this.f.lerp(_f, 1 - Math.exp(-dt * 3)).normalize(); }
+    this.bank += (clamp(-this.turn * (this.o.bankK ?? 4) * 0.2, -0.7, 0.7) - this.bank) * (1 - Math.exp(-dt * 2));
     _f.copy(this.f); if (Math.abs(_f.y) > 0.9) _f.y = 0.9 * Math.sign(_f.y);
     _r.crossVectors(_f, UP).normalize(); _u.crossVectors(_r, _f).normalize();
     const rollA = this.bank + this.roll; if (rollA) { _u.applyAxisAngle(_f, rollA); _r.applyAxisAngle(_f, rollA); }
@@ -111,23 +113,29 @@ export function buildFauna(scene, env, isMobile) {
   // ---- static or near-static invertebrates
   function sit(key, build, spots, scale, o = {}) {
     const geo = safe(() => build(o.seed ?? 1), key); if (!geo) return; registerThumb(key, geo); const mat = o.sway ? swayMat : plain;
-    spots.forEach((sp, i) => { const m = new THREE.Mesh(geo, mat); m.position.copy(sp.p).addScaledVector(sp.n, o.lift ?? 0.01); _q.setFromUnitVectors(UP, sp.n.clone().lerp(UP, o.upBlend ?? 0.3).normalize()); m.quaternion.copy(_q); m.rotateY(rnd() * TAU); const s = scale * rr(0.85, 1.15); m.scale.setScalar(s); m.castShadow = o.shadow ?? true; scene.add(m); statics.push(m); add(key, m.position, (o.r ?? 0.3) * s); if (o.each) o.each(m, i); });
+    spots.forEach((sp, i) => { const m = new THREE.Mesh(geo, mat); m.position.copy(sp.p).addScaledVector(sp.n, o.lift ?? 0.01); _q.setFromUnitVectors(UP, sp.n.clone().lerp(UP, o.upBlend ?? 0.3).normalize()); m.quaternion.copy(_q); m.rotateY(rnd() * TAU); const s = scale * rr(0.85, 1.15); m.scale.setScalar(s); m.castShadow = o.shadow ?? true; scene.add(m); statics.push(m); add(key, m.position, (o.r ?? 0.3) * s); if (o.each) o.each(m, i);
+      // slow animals are still animals: they creep over their patch of rock or sand, nose first
+      if (o.creep) { const base = m.position.clone(), n = sp.n.clone().lerp(UP, o.upBlend ?? 0.3).normalize(), t1 = new THREE.Vector3().crossVectors(n, Math.abs(n.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : UP).normalize(), t2 = new THREE.Vector3().crossVectors(n, t1), ph = rnd() * TAU, R = o.creep.r, w = o.creep.speed / R, fw = new THREE.Vector3(), sd = new THREE.Vector3(), mm = new THREE.Matrix4();
+        actors.push({ update: (dt, cam, t) => { const a = ph + t * w; m.position.copy(base).addScaledVector(t1, Math.cos(a) * R).addScaledVector(t2, Math.sin(a * 0.7 + 1) * R); if (o.creep.sand) m.position.y = terrainY(m.position.x, m.position.z) + (o.lift ?? 0.01);
+          fw.copy(t1).multiplyScalar(-Math.sin(a)).addScaledVector(t2, 0.7 * Math.cos(a * 0.7 + 1)).normalize(); sd.crossVectors(fw, n).normalize(); mm.makeBasis(fw, n, sd); m.quaternion.setFromRotationMatrix(mm); } }); } });
   }
   const near = env.start;
-  sit('dayOctopus', A.dayOctopus, env.rockSpots(env.big.slice(0, 6), 1, 0.5, 1, 1.2, near), 1, { sway: true, r: 0.5, each: (m) => { actors.push({ update: (dt, cam, t) => { const k = 0.5 + 0.5 * Math.sin(t * 0.35); m.material = swayMat; } }); } });
+  sit('dayOctopus', A.dayOctopus, env.rockSpots(env.big.slice(0, 6), 1, 0.5, 1, 1.2, near), 1, { sway: true, r: 0.5, creep: { r: 0.55, speed: 0.05 }, each: (m) => { // the octopus crawls its rock and its skin changes colour as it goes: pale, then dark and blotchy when you come close
+      const om = swayMat.clone(); om.onBeforeCompile = swayMat.onBeforeCompile; om.customProgramCacheKey = swayMat.customProgramCacheKey; m.material = om; const pale = new THREE.Color('#fff1e0'), dark = new THREE.Color('#8a3b2c'), mid = new THREE.Color('#d9a070'); let k = 0;
+      actors.push({ update: (dt, cam, t) => { const nearYou = cam.position.distanceTo(m.position) < 2.2 ? 1 : 0, want = nearYou ? 1 : 0.5 + 0.5 * Math.sin(t * 0.5) * Math.sin(t * 0.13); k += (want - k) * (1 - Math.exp(-dt * (nearYou ? 5 : 1.2))); om.color.copy(pale).lerp(mid, Math.min(1, k * 2)).lerp(dark, Math.max(0, k * 2 - 1)); } }); } });
   sit('cuttlefish', A.cuttlefish, [{ p: new THREE.Vector3(-34, surf(-34, 6) + 0.5, 6), n: UP }], 1, { r: 0.35, shadow: true, each: (m) => {
     const geo = m.geometry; swimAttrs(geo); m.material = swimMaterial({ len: 0.35, beat: 9, amp: 0.05, axis: 1, waveK: 0, waveX: 10 }); const base = m.position.clone();
     actors.push({ update: (dt, cam, t) => { m.position.set(base.x + Math.sin(t * 0.13) * 2.5, base.y + 0.15 * Math.sin(t * 0.5), base.z + Math.cos(t * 0.11) * 2.0); m.rotation.y = Math.atan2(-(Math.cos(t * 0.11) * 0.22), Math.cos(t * 0.13) * 0.325) ; } }); } });
   sit('diademaUrchin', A.diademaUrchin, env.rockSpots(env.big, 8, -0.3, 0.6, 1.0), 1, { sway: true, r: 0.3, lift: 0.04, upBlend: 0.5, shadow: false });
-  sit('blueSeaStar', A.blueSeaStar, env.rockSpots(env.big.slice(0, 6), 2, 0.6, 1, 1.0, near).concat(env.sandSpots(env.rubble.x, env.rubble.z, 10, 1, 1)), 1, { r: 0.2, shadow: false, upBlend: 0 });
-  sit('seaCucumber', A.seaCucumber, env.sandSpots(env.rubble.x, env.rubble.z, 12, 3, 1.5).concat(env.sandSpots(0, -20, 30, 2, 1.5)), 1, { r: 0.25, shadow: false, lift: 0.03 });
-  sit('crownOfThorns', A.crownOfThorns, env.sandSpots(0, -30, 30, 1, 2), 1, { r: 0.3, shadow: false, lift: 0.08 });
-  sit('nudibranch', A.nudibranch, env.rockSpots(env.big.slice(0, 4), 2, 0.2, 1, 0.5, near), 1.4, { r: 0.1, shadow: false, lift: 0.01, upBlend: 0 });
+  sit('blueSeaStar', A.blueSeaStar, env.rockSpots(env.big.slice(0, 6), 2, 0.6, 1, 1.0, near).concat(env.sandSpots(env.rubble.x, env.rubble.z, 10, 1, 1)), 1, { r: 0.2, shadow: false, upBlend: 0, creep: { r: 0.12, speed: 0.004 } });
+  sit('seaCucumber', A.seaCucumber, env.sandSpots(env.rubble.x, env.rubble.z, 12, 3, 1.5).concat(env.sandSpots(0, -20, 30, 2, 1.5)), 1, { r: 0.25, shadow: false, lift: 0.03, upBlend: 1, creep: { r: 0.5, speed: 0.008, sand: true } });
+  sit('crownOfThorns', A.crownOfThorns, env.sandSpots(0, -30, 30, 1, 2), 1, { r: 0.3, shadow: false, lift: 0.08, upBlend: 1, creep: { r: 0.7, speed: 0.012, sand: true } });
+  sit('nudibranch', A.nudibranch, env.rockSpots(env.big.slice(0, 4), 2, 0.2, 1, 0.5, near), 1.4, { r: 0.1, shadow: false, lift: 0.01, upBlend: 0, creep: { r: 0.16, speed: 0.012 } });
   // snapping shrimp at a burrow in the rubble: a dark hole with the shrimp half out
   { const sp = env.sandSpots(env.rubble.x - 4, env.rubble.z - 2, 5, 1, 1)[0]; const geo = safe(() => A.snappingShrimp(1), 'snappingShrimp');
     if (sp && geo) { const hole = new THREE.Mesh(new THREE.CircleGeometry(0.09, 16), new THREE.MeshBasicMaterial({ color: '#0a0806' })); hole.rotation.x = -Math.PI / 2; hole.position.copy(sp.p).add(new THREE.Vector3(0, 0.015, 0)); scene.add(hole);
       const m = new THREE.Mesh(geo, plain); m.position.copy(sp.p).add(new THREE.Vector3(0.03, 0.012, 0)); m.scale.setScalar(1.3); scene.add(m); registerThumb('snappingShrimp', geo); add('snappingShrimp', m.position, 0.5);
       let tS = 3; actors.push({ update: (dt, cam) => { tS -= dt; if (tS < 0) { tS = rr(2, 7); if (cam.position.distanceTo(m.position) < 6) audio.snap(); } m.position.x = sp.p.x + 0.03 + 0.02 * Math.sin(performance.now() * 0.002); } }); } }
 
-  return { pick, update: (dt, cam, t, night) => { for (const a of actors) a.update(dt, cam, t, night); } };
+  return { pick, swimmer, A, update: (dt, cam, t, night) => { for (const a of actors) a.update(dt, cam, t, night); } };
 }

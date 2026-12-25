@@ -22,14 +22,22 @@ float hash31(vec3 p) { p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3)); p *= 17.0
 float vnoise(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(mix(hash31(i), hash31(i + vec3(1, 0, 0)), f.x), mix(hash31(i + vec3(0, 1, 0)), hash31(i + vec3(1, 1, 0)), f.x), f.y),
              mix(mix(hash31(i + vec3(0, 0, 1)), hash31(i + vec3(1, 0, 1)), f.x), mix(hash31(i + vec3(0, 1, 1)), hash31(i + vec3(1, 1, 1)), f.x), f.y), f.z); }
+#ifndef OCEAN_LITE
+#define OCEAN_LITE 0
+#endif
+#if OCEAN_LITE > 0
+#define CAUS_N 2
+#else
+#define CAUS_N 3
+#endif
 float caustic(vec2 uv, float t) {
   vec2 p = mod(uv * 0.9, 6.28318) - 250.0; vec2 i = p; float c = 0.0; const float k = 0.005;
-  for (int n = 0; n < 3; n++) {
+  for (int n = 0; n < CAUS_N; n++) {
     float tt = t * 0.5 + float(n) * 2.3;
     i = p + vec2(cos(tt - i.x) + sin(tt + i.y), sin(tt - i.y) + cos(tt + i.x));
     c += 1.0 / length(vec2(p.x / (sin(i.x + tt) / k), p.y / (cos(i.y + tt) / k)));
   }
-  c = 1.17 - pow(c / 3.0, 1.4);
+  c = 1.17 - pow(c / float(CAUS_N), 1.4);
   return min(pow(abs(c), 7.0), 2.5) * 0.45;
 }
 vec3 oceanFogColor(vec3 vd) {
@@ -48,7 +56,11 @@ vec3 oceanFog(vec3 col, vec3 wp) {
 
 // Patch a built-in material so it lives underwater: caustics on up-facing surfaces, blue absorption with
 // depth, and view-dependent fog. `patch(shader)` lets a caller inject more (e.g. swim animation).
+// the last step of the frame-rate governor: every underwater material drops to a two-pass caustic and two-octave grain
+const OCEAN_MATS = []; let oceanLite = 0;
+export function setOceanLite(n) { if (n === oceanLite) return; oceanLite = n; for (const m of OCEAN_MATS) { m.defines = m.defines || {}; m.defines.OCEAN_LITE = n; m.needsUpdate = true; } }
 export function oceanify(mat, o = {}) {
+  OCEAN_MATS.push(mat); mat.defines = mat.defines || {}; mat.defines.OCEAN_LITE = oceanLite;
   const ck = o.caustic ?? 1, ab = o.absorb ?? 1, gr = o.grain ?? 0, bp = o.bump ?? 0;
   mat.fog = false;
   const prev = mat.onBeforeCompile;
@@ -76,7 +88,13 @@ ${basic ? 'vON = vec3(0.0, 1.0, 0.0);' : 'vON = inverseTransformDirection(transf
   // deeper than about eleven metres the sea eats red first; a torch beam gives the colour back
   float tk = torchK(vOW); float dk = clamp((-vOW.y - 11.0) / 19.0, 0.0, 1.0) * (1.0 - uNight);
   diffuseColor.rgb *= mix(mix(vec3(1.0), vec3(0.2, 0.6, 0.95), dk), vec3(1.0), tk); diffuseColor.rgb *= 1.0 + 2.4 * tk * (0.35 + uNight + dk); }
-${gr ? `float oGrain = vnoise(vOW * 4.0) * 0.5 + vnoise(vOW * 11.0) * 0.35 + vnoise(vOW * 29.0) * 0.15; float oGk = exp(-length(vOW - cameraPosition) * 0.08); diffuseColor.rgb *= 1.0 - ${gr.toFixed(2)} * oGk + ${(2 * gr).toFixed(2)} * oGk * oGrain;` : ''}`)
+${gr ? `
+#if OCEAN_LITE > 0
+float oGrain = vnoise(vOW * 4.0) * 0.55 + vnoise(vOW * 13.0) * 0.45;
+#else
+float oGrain = vnoise(vOW * 4.0) * 0.5 + vnoise(vOW * 11.0) * 0.35 + vnoise(vOW * 29.0) * 0.15;
+#endif
+ float oGk = exp(-length(vOW - cameraPosition) * 0.08); diffuseColor.rgb *= 1.0 - ${gr.toFixed(2)} * oGk + ${(2 * gr).toFixed(2)} * oGk * oGrain;` : ''}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 ${bp ? `normal = normalize(normal + vec3(dFdx(oGrain), dFdy(oGrain), 0.0) * ${bp.toFixed(2)} * oGk);` : ''}`)
       .replace('#include <fog_fragment>', 'gl_FragColor.rgb = oceanFog(gl_FragColor.rgb, vOW);');
@@ -206,7 +224,7 @@ export function makePost(renderer, scene, camera, isMobile) {
     const sx = sunNdc.x * 0.5 + 0.5, sy = sunNdc.y * 0.5 + 0.5;
     const off = Math.max(Math.abs(sunNdc.x), Math.abs(sunNdc.y));
     const strength = behind ? 0 : state.rays * (state.mul ?? 1) * (1 - THREE.MathUtils.smoothstep(off, 1.0, 2.4));
-    comp.material.uniforms.uRays.value = strength;
+    comp.material.uniforms.uRays.value = strength; comp.material.uniforms.uVig.value = 0.35 + 0.85 * (state.dim || 0); // inspecting: the edges of the view fall away a little
     if (strength > 0.01) {
       blur.material.uniforms.uSun.value.set(sx, sy);
       bright.material.uniforms.tD.value = rtScene.texture; bright.material.uniforms.uThr.value = state.thr;

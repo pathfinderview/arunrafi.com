@@ -139,36 +139,64 @@ export const SPECIES = {
 
 // ---------------------------------------------------------------- schools and behaviour
 const _f = new THREE.Vector3(), _r = new THREE.Vector3(), _u = new THREE.Vector3(), _m = new THREE.Matrix4(), _t = new THREE.Vector3(), _d = new THREE.Vector3();
+const _sd = new THREE.Vector3(), _sa = new THREE.Vector3(), ZERO = new THREE.Vector3();
+// Fish turn; they do not flip. The nose swings toward where the animal wants to go, no faster than its body allows,
+// and it swims along its nose, slowing through a hard turn. `want` is a desired velocity; o needs { f, v, sp }.
+export function steer(o, want, dt, agility, accel = 3, maxPitch = 0.55) {
+  const ws = want.length(); let c = 1;
+  if (ws > 1e-3) {
+    _sd.copy(want).multiplyScalar(1 / ws);
+    if (Math.abs(_sd.y) > maxPitch) { const h = Math.hypot(_sd.x, _sd.z), k = Math.sqrt(1 - maxPitch * maxPitch) / Math.max(h, 1e-5); _sd.y = maxPitch * Math.sign(_sd.y); if (h < 1e-5) { _sd.x = o.f.x; _sd.z = o.f.z; } _sd.x *= k; _sd.z *= k; _sd.normalize(); }
+    c = clamp(o.f.dot(_sd), -1, 1);
+    if (c < -0.97) { // dead astern: begin the turn to one side rather than flipping through zero
+      if (!o.side) o.side = Math.random() < 0.5 ? 1 : -1; _sa.set(-o.f.z, 0, o.f.x); if (_sa.lengthSq() < 1e-6) _sa.set(1, 0, 0); _sa.normalize(); _sd.addScaledVector(_sa, 0.6 * o.side).normalize(); c = clamp(o.f.dot(_sd), -1, 1);
+    } else if (c > 0) o.side = 0;
+    const ang = Math.acos(c);
+    if (ang > 1e-4) {
+      const step = Math.min(ang, agility * dt), t = step / ang, sn = Math.sin(ang), oy = o.f.x * _sd.z - o.f.z * _sd.x;
+      if (sn > 1e-4) o.f.multiplyScalar(Math.sin((1 - t) * ang) / sn).addScaledVector(_sd, Math.sin(t * ang) / sn).normalize();
+      o.turn = (oy > 0 ? 1 : -1) * step / Math.max(dt, 1e-4); // signed yaw rate, radians a second: drives the bank
+    } else o.turn = 0;
+  } else o.turn = (o.turn || 0) * Math.exp(-dt * 4);
+  o.sp += (ws * (0.3 + 0.7 * Math.max(0, c)) - o.sp) * (1 - Math.exp(-dt * accel));
+  o.v.copy(o.f).multiplyScalar(o.sp);
+}
 export class School {
   constructor(key, S, home, env, extra = {}) {
     this.key = key; this.S = S; this.home = home; this.env = env; this.extra = extra; this.n = extra.n ?? S.n;
-    this.geo = fishGeometry(S); this.mat = swimMaterial(S); registerThumb(S.label || key, this.geo);
-    this.mesh = new THREE.InstancedMesh(this.geo, this.mat, this.n); this.mesh.frustumCulled = false; this.mesh.castShadow = extra.shadow ?? S.len > 0.3;
+    this.geo = fishGeometry(S); if (S.add) this.geo = S.add(this.geo, S); this.mat = swimMaterial(S); registerThumb(S.label || key, this.geo);
+    this.mesh = new THREE.InstancedMesh(this.geo, this.mat, this.n); this.mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(home.x, home.y, home.z), 1e4); // kept tight around the school every frame, so a school behind you costs nothing this.mesh.castShadow = extra.shadow ?? S.len > 0.3;
     const ph = new Float32Array(this.n), am = new Float32Array(this.n), sp = new Float32Array(this.n);
     this.fish = [];
     for (let i = 0; i < this.n; i++) {
       ph[i] = rnd() * TAU; am[i] = rr(0.8, 1.2); sp[i] = rr(0.85, 1.15);
       const p = new THREE.Vector3(home.x + rr(-1, 1) * home.r * 0.6, home.y + rr(-1, 1) * home.ry, home.z + rr(-1, 1) * home.r * 0.6);
-      this.fish.push({ p, v: new THREE.Vector3(rr(-1, 1), 0, rr(-1, 1)).normalize().multiplyScalar(S.speed * 0.5), f: new THREE.Vector3(1, 0, 0), target: p.clone(), timer: rnd() * 3, pause: 0, bank: 0, s: rr(0.85, 1.15), hide: null, sleep: 0 });
+      { const v = new THREE.Vector3(rr(-1, 1), 0, rr(-1, 1)).normalize(); this.fish.push({ p, v: v.clone().multiplyScalar(S.speed * 0.5), f: v, sp: S.speed * 0.5, turn: 0, target: p.clone(), timer: rnd() * 3, pause: 0, bank: 0, s: rr(0.85, 1.15), hide: null, sleep: 0 }); }
     }
     this.geo.setAttribute('aPhase', new THREE.InstancedBufferAttribute(ph, 1)); this.geo.setAttribute('aAmp', new THREE.InstancedBufferAttribute(am, 1)); this.geo.setAttribute('aSpd', new THREE.InstancedBufferAttribute(sp, 1));
-    this.pick = this.fish.map((f) => ({ key: S.label || key, p: f.p, r: Math.max(0.25, S.len * 0.7), fish: f, school: this }));
+    this.pick = this.fish.map((f) => ({ key: S.label || key, p: f.p, r: Math.max(0.25, S.len * 0.7), fr: S.len * f.s * 0.62, fish: f, school: this }));
     this.night = 0;
+    // how fast this body can swing its nose round (radians a second): a damselfish darts, a shark arcs
+    this.agility = clamp(1.7 / Math.pow(S.len, 0.8), 0.35, 8) * (S.behaviour === 'anemone' || S.behaviour === 'station' ? 1.3 : 1);
   }
   newTarget(f) {
     const h = this.home, b = this.S.behaviour;
     if (b === 'anemone') { const a = rnd() * TAU, d = rr(0.25, 0.55); f.target.set(h.x + Math.cos(a) * d, h.y + rr(0.2, 0.55), h.z + Math.sin(a) * d); f.timer = rr(0.4, 1.4); return; }
     if (b === 'station') { f.target.set(h.x + rr(-0.25, 0.25), h.y + rr(-0.2, 0.3), h.z + rr(-0.25, 0.25)); f.timer = rr(0.5, 1.2); return; }
-    if (b === 'cloud') { f.target.set(h.x + rr(-1, 1) * h.r, h.y + rr(0, 1) * h.ry, h.z + rr(-1, 1) * h.r); f.timer = rr(0.8, 2.5); return; }
-    if (b === 'hover') { f.target.set(h.x + rr(-0.4, 0.4) * h.r, h.y + rr(-0.3, 0.3) * h.ry, h.z + rr(-0.4, 0.4) * h.r); f.timer = rr(2, 5); return; }
+    if (b === 'vortex') { // a slow wheel of fish around a centre, each on its own ring and level
+      f.ang = (f.ang ?? rnd() * TAU) + rr(0.45, 0.8); const d = h.r * (f.rad ?? (f.rad = rr(0.5, 1))); f.target.set(h.x + Math.cos(f.ang) * d, h.y + (f.lvl ?? (f.lvl = rr(-1, 1))) * h.ry, h.z + Math.sin(f.ang) * d); f.timer = 4; return; }
+    if (b === 'cloud') { f.target.set(h.x + rr(-1, 1) * h.r, h.y + rr(0, 1) * h.ry, h.z + rr(-1, 1) * h.r); f.timer = rr(0.8, 2.5); this.clear(f.target); return; }
+    if (b === 'hover') { f.target.set(h.x + rr(-0.4, 0.4) * h.r, h.y + rr(-0.3, 0.3) * h.ry, h.z + rr(-0.4, 0.4) * h.r); f.timer = rr(2, 5); this.clear(f.target); return; }
     const a = rnd() * TAU, d = Math.sqrt(rnd()) * h.r;
     f.target.set(h.x + Math.cos(a) * d, h.y + rr(-1, 1) * h.ry, h.z + Math.sin(a) * d);
     const fl = terrainY(f.target.x, f.target.z); if (f.target.y < fl + 0.6) f.target.y = fl + 0.6;
-    f.timer = rr(2, 6);
+    f.timer = rr(2, 6); this.clear(f.target);
     if (b === 'graze' && rnd() < 0.5) f.pause = rr(1.5, 3);
   }
+  // a place to swim to is never inside rock
+  clear(t) { const m = this.S.len * 0.5 + 0.25; for (const e of this.env.rocks) rockPush(e, t, m); }
   update(dt, cam, night) {
-    const S = this.S, fish = this.fish, b = S.behaviour, spd = S.speed;
+    const S = this.S, fish = this.fish, b = S.behaviour, spd = S.speed, ag = this.agility;
     this.night += ((S.night === 'hide' || S.night === 'cocoon') && night ? 1 : 0 - this.night) * (1 - Math.exp(-dt * 0.5));
     if (this.mat.userData.u) this.mat.userData.u.uDull.value = (S.night === 'hide' || S.night === 'cocoon') ? this.night * 0.8 : 0;
     const act = S.night === 'active' ? (night ? 1.6 : 0.6) : 1;
@@ -178,13 +206,14 @@ export class School {
       // hiding at night: go to a hide spot and stay still
       if ((S.night === 'hide' || S.night === 'cocoon') && night) {
         if (!f.hide) { const hs = this.env.hideSpots; f.hide = hs[(i * 7 + 3) % hs.length]; }
-        _d.subVectors(f.hide, f.p); const dd = _d.length(); if (dd < 0.15) { f.v.multiplyScalar(Math.exp(-dt * 3)); f.sleep = Math.min(1, f.sleep + dt * 0.5); this.place(i, f, dt); continue; }
-        f.sleep = 0; _d.multiplyScalar(sp * 1.4 / dd); f.v.lerp(_d, 1 - Math.exp(-dt * 2)); this.integrate(f, dt, cam); this.place(i, f, dt); continue;
+        _d.subVectors(f.hide, f.p); const dd = _d.length(); if (dd < 0.15) { steer(f, ZERO, dt, ag, 3); f.sleep = Math.min(1, f.sleep + dt * 0.5); this.place(i, f, dt); continue; }
+        f.sleep = 0; _d.multiplyScalar(sp * Math.min(1.4, 0.3 + dd) / dd); steer(f, _d, dt, ag, 2); this.integrate(f, dt, cam); this.place(i, f, dt); continue;
       } else if (f.hide) { f.hide = null; f.sleep = 0; }
       if (dive) { if (!f.dove) { f.dove = 1; f.target.set(this.home.x + rr(-0.25, 0.25), this.home.y - 0.55, this.home.z + rr(-0.25, 0.25)); } f.timer = 0.4; sp *= 4; } else f.dove = 0;
       f.timer -= dt; if (f.timer <= 0) this.newTarget(f);
-      if (f.pause > 0) { f.pause -= dt; f.v.multiplyScalar(Math.exp(-dt * 4)); this.integrate(f, dt, cam); this.place(i, f, dt); continue; }
-      _d.subVectors(f.target, f.p); const dist = _d.length(); if (dist < 0.3 && !dive) f.timer = 0; if (dive && dist < 0.12) sp = 0; _d.multiplyScalar(1 / Math.max(dist, 0.01));
+      if (f.spook > 0 && f.fleeV) { steer(f, f.fleeV, dt, ag * 3 + 3, 9, 0.8); this.integrate(f, dt, cam); this.place(i, f, dt); continue; }
+      if (f.pause > 0) { f.pause -= dt; steer(f, ZERO, dt, ag, 4); this.integrate(f, dt, cam); this.place(i, f, dt); continue; }
+      _d.subVectors(f.target, f.p); const dist = _d.length(); if (dist < Math.max(0.3, S.len * 1.2, sp / ag * 1.4) && !dive) f.timer = 0; if (dive && dist < 0.12) sp = 0; _d.multiplyScalar(1 / Math.max(dist, 0.01));
       _t.copy(_d).multiplyScalar(sp);
       if (b === 'school' || b === 'pair') { // cohesion + alignment + separation
         _u.set(0, 0, 0); _r.set(0, 0, 0); let c = 0;
@@ -193,22 +222,39 @@ export class School {
         if (b === 'school') { const tl = _t.length(); if (tl > 0) _t.multiplyScalar(sp / tl); }
       }
       // flee the swimmer
-      if (S.flee > 0 && !dive) { _f.subVectors(f.p, cam.position); const d = _f.length(); if (d < S.flee) { _f.multiplyScalar((S.flee - d) * 4 / d); _t.add(_f); } }
-      const k = 1 - Math.exp(-dt * (b === 'anemone' || b === 'station' || dive ? 6 : b === 'cloud' ? 3.5 : 2.2));
-      f.v.lerp(_t, k);
+      if (S.flee > 0 && !dive && !cam.userData.holding) { /* not while you are holding one to look at: it would only ever show you its tail */ _f.subVectors(f.p, cam.position); const d = _f.length(); if (d < S.flee) { _f.multiplyScalar((S.flee - d) * 4 / d); _t.add(_f); } }
+      // sand rising ahead (the wall, a sand bank): lift the nose early instead of running into it
+      let climb = 0; if (b !== 'anemone' && b !== 'station' && !dive) { const la = Math.max(0.8, f.sp * 1.6 + S.len), need = terrainY(f.p.x + f.f.x * la, f.p.z + f.f.z * la) + 0.5 + S.len * 0.3 - (f.p.y + f.f.y * la); if (need > 0) { climb = Math.min(1, need / la); _t.y += need * (0.8 + sp) / la * 2.2; } }
+      steer(f, _t, dt, dive ? ag * 2.5 + 2 : ag * (1 + climb), b === 'anemone' || b === 'station' || dive ? 6 : b === 'cloud' ? 3.5 : 2.2, dive ? 0.9 : 0.55 + 0.35 * climb);
       this.integrate(f, dt, cam); this.place(i, f, dt);
     }
+    const bs = this.mesh.boundingSphere, bc = bs.center; let r2 = 0; bc.set(0, 0, 0);
+    for (let i = 0; i < fish.length; i++) bc.add(fish[i].p); bc.multiplyScalar(1 / fish.length);
+    for (let i = 0; i < fish.length; i++) { const d2 = bc.distanceToSquared(fish[i].p); if (d2 > r2) r2 = d2; }
+    bs.radius = Math.sqrt(r2) + S.len * 2.2 + 0.2;
     this.mesh.instanceMatrix.needsUpdate = true;
   }
+  // a poke in the water: fish near the line of the finger dart away from it (the giants take no notice)
+  startle(o, dir, reach = 26) {
+    const S = this.S; if (S.len > 1.2) return 0; let n = 0;
+    for (const f of this.fish) { if (f.sleep > 0.2) continue; _d.subVectors(f.p, o); const t = _d.dot(dir); if (t < 0.3 || t > reach) continue; _d.addScaledVector(dir, -t); const d = _d.length(), R = 1.0 + 0.07 * t; if (d > R) continue;
+      if (d < 1e-3) _d.set(0, 1, 0); else _d.multiplyScalar(1 / d); const kick = Math.max(1.4, S.speed * 2.4) * (1 - 0.5 * d / R);
+      (f.fleeV || (f.fleeV = new THREE.Vector3())).copy(_d).multiplyScalar(kick).addScaledVector(dir, kick * 0.35); f.pause = 0; f.spook = 0.9; f.timer = Math.max(f.timer, 0.9); n++; }
+    return n;
+  }
   integrate(f, dt, cam) {
-    const S = this.S; const vl = f.v.length(), max = S.speed * (f.dove ? 6 : 2.6); if (vl > max) f.v.multiplyScalar(max / vl);
+    const S = this.S; if (f.spook > 0) f.spook -= dt; const max = f.spook > 0 ? Math.max(2.4, S.speed * 4) : S.speed * (f.dove ? 6 : 2.6); if (f.sp > max) { f.sp = max; f.v.copy(f.f).multiplyScalar(max); }
     f.p.addScaledVector(f.v, dt);
-    const fl = terrainY(f.p.x, f.p.z) + (S.behaviour === 'anemone' ? 0.1 : 0.45); if (f.p.y < fl) { f.p.y = fl; if (f.v.y < 0) f.v.y *= -0.3; }
-    if (f.p.y > -0.6) { f.p.y = -0.6; if (f.v.y > 0) f.v.y = 0; }
-    if (S.behaviour !== 'anemone' && S.behaviour !== 'station') for (const e of this.env.rocks) rockPush(e, f.p, S.len * 0.5, f.v);
+    // the sand and the surface turn the nose, they do not bounce the fish
+    const fl = terrainY(f.p.x, f.p.z) + (S.behaviour === 'anemone' ? 0.1 : 0.45); if (f.p.y < fl) { f.p.y += Math.min((fl - f.p.y) * Math.min(1, dt * 7), 0.03 + 1.5 * dt); if (f.f.y < 0.12) { f.f.y += dt * 2.5; f.f.normalize(); } }
+    if (f.p.y > -0.6) { f.p.y = -0.6; if (f.f.y > -0.05) { f.f.y -= dt * 2.5; f.f.normalize(); } }
+    if (S.behaviour !== 'anemone' && S.behaviour !== 'station' && !f.dove) { // rock: slide along it, and ease out of it rather than popping out
+      const x0 = f.p.x, y0 = f.p.y, z0 = f.p.z; let hit = false; for (const e of this.env.rocks) if (rockPush(e, f.p, S.len * 0.5, f.v)) hit = true;
+      if (hit) { const dx = f.p.x - x0, dy = f.p.y - y0, dz = f.p.z - z0, d = Math.hypot(dx, dy, dz), k = Math.min(1, dt * 6, (0.03 + 1.5 * dt) / Math.max(d, 1e-6)); f.p.set(x0 + dx * k, y0 + dy * k, z0 + dz * k);
+        if (d > 1e-5) { _d.set(dx / d, dy / d, dz / d); f.f.addScaledVector(_d, Math.min(1, dt * 5)).normalize(); } } }
   }
   place(i, f, dt) {
-    if (f.v.lengthSq() > 1e-4) { _f.copy(f.v).normalize(); const turn = _f.clone().cross(f.f).y; f.bank += (clamp(-turn * 6, -0.6, 0.6) - f.bank) * (1 - Math.exp(-dt * 3)); f.f.lerp(_f, 1 - Math.exp(-dt * 5)).normalize(); }
+    f.bank += (clamp(-(f.turn || 0) * 0.22, -0.6, 0.6) - f.bank) * (1 - Math.exp(-dt * 3));
     _f.copy(f.f); if (Math.abs(_f.y) > 0.95) _f.y = 0.95 * Math.sign(_f.y);
     _r.crossVectors(_f, UP).normalize(); _u.crossVectors(_r, _f).normalize();
     if (f.bank) { _u.applyAxisAngle(_f, f.bank); _r.applyAxisAngle(_f, f.bank); }
